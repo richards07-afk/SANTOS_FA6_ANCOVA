@@ -1,7 +1,6 @@
 ---
 title: "Formative Assessment 6: Analysis of Covariance and Linear Contrasts"
 author: "Richard U. Santos"
-date: "`r format(Sys.Date(), '%B %d, %Y')`"
 output:
   pdf_document:
     toc: true
@@ -376,17 +375,3 @@ The final conclusion is therefore based on the interaction test and the two plan
 - The normality and variance tests have limited power and do not prove that assumptions hold.
 - Independence depends on how the observations were collected and cannot be verified from the variables alone.
 - The planned contrasts compare the specified linear combinations; they do not describe every possible pairwise or nonlinear difference.
-
-# Reproducibility
-
-This report uses the built-in `iris` dataset and records all data preparation, model fitting, diagnostics, and contrasts in this source file. To reproduce the report:
-
-1. Install R and RStudio (or another R environment).
-2. Save this file as `SANTOS_FA6_ANCOVA.Rmd`.
-3. Open it in RStudio and select **Knit**, or run the command below from the directory containing the file.
-
-```{r reproducibility, eval=FALSE}
-rmarkdown::render("SANTOS_FA6_ANCOVA.Rmd", output_format = "html_document")
-```
-
-The setup chunk installs any missing required packages from CRAN. The analysis does not download external data and does not generate or simulate observations.
