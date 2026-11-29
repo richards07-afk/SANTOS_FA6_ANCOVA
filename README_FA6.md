@@ -19,7 +19,7 @@ The report uses R's built-in `iris` dataset (150 observations). It does not down
 
 The R Markdown setup chunk installs missing packages from CRAN.
 ```r
-rmarkdown::render("SANTOS_FA6_ANCOVA.Rmd", output_format = "html_document")
+rmarkdown::render("SANTOS_FA6_ANCOVA.Rmd", output_format = "pdf_document")
 ```
 
 The output is `SANTOS_FA6_ANCOVA.html`.
