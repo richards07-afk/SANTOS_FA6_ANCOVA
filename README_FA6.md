@@ -18,10 +18,6 @@ The report uses R's built-in `iris` dataset (150 observations). It does not down
 - Pandoc (normally bundled with RStudio)
 
 The R Markdown setup chunk installs missing packages from CRAN.
-
-## Reproduce
-Open `SANTOS_FA6_ANCOVA.Rmd` in RStudio and click **Knit**, or run:
-
 ```r
 rmarkdown::render("SANTOS_FA6_ANCOVA.Rmd", output_format = "html_document")
 ```
