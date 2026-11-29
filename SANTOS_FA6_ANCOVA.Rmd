@@ -1,0 +1,392 @@
+---
+title: "Formative Assessment 6: Analysis of Covariance and Linear Contrasts"
+author: "Richard U. Santos"
+date: "`r format(Sys.Date(), '%B %d, %Y')`"
+output:
+  pdf_document:
+    toc: true
+    toc_depth: 3
+    number_sections: true
+    latex_engine: xelatex
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = TRUE, message = FALSE, warning = FALSE,
+  fig.width = 8, fig.height = 5, dpi = 120
+)
+
+required_packages <- c("rmarkdown", "knitr", "emmeans", "car")
+missing_packages <- required_packages[
+  !vapply(required_packages, requireNamespace, logical(1), quietly = TRUE)
+]
+if (length(missing_packages) > 0) {
+  install.packages(missing_packages, repos = "https://cloud.r-project.org")
+}
+library(emmeans)
+library(car)
+
+alpha <- 0.05
+species_order <- c("setosa", "versicolor", "virginica")
+```
+
+# Research objective
+
+This assessment investigates whether mean sepal width differs among Setosa, Versicolor, and Virginica after accounting for sepal length. The response variable is **Sepal.Width**, the categorical factor is **Species**, and the covariate is **Sepal.Length**. The analysis first tests whether the species-specific regression slopes are homogeneous. If the interaction is significant, the interaction model is retained and species contrasts are interpreted at a clearly stated common sepal-length value.
+
+# 1. Data Exploration and Preparation
+
+## 1.1 Load and examine the prescribed dataset
+
+The analysis uses only R's built-in `iris` dataset (150 original observations). No observations are generated or simulated.
+
+```{r data}
+data("iris")
+dat <- iris
+names(dat) <- c("Sepal.Length", "Sepal.Width",
+                "Petal.Length", "Petal.Width", "Species")
+dat$Species <- factor(tolower(as.character(dat$Species)),
+                      levels = species_order,
+                      labels = c("Setosa", "Versicolor", "Virginica"))
+
+str(dat)
+dim(dat)
+head(dat)
+summary(dat)
+```
+
+## 1.2 Identify variables and check data quality
+
+```{r quality}
+cat("Response variable: Sepal.Width\n")
+cat("Categorical factor: Species\n")
+cat("Covariate: Sepal.Length\n")
+cat("Missing values in analysis variables:",
+    sum(!complete.cases(dat[, c("Sepal.Width", "Species", "Sepal.Length")])), "\n")
+cat("Observations by species:\n")
+print(table(dat$Species))
+```
+
+The prescribed order is Setosa, Versicolor, and Virginica. Each species should have 50 observations.
+
+## 1.3 Descriptive statistics
+
+```{r descriptive}
+desc_fun <- function(x) {
+  c(Mean = mean(x), SD = sd(x), Minimum = min(x), Maximum = max(x))
+}
+desc <- do.call(rbind, lapply(levels(dat$Species), function(s) {
+  z <- dat[dat$Species == s, ]
+  c(Species = s, N = nrow(z),
+    setNames(desc_fun(z$Sepal.Width), paste0("Sepal.Width_", names(desc_fun(z$Sepal.Width)))),
+    setNames(desc_fun(z$Sepal.Length), paste0("Sepal.Length_", names(desc_fun(z$Sepal.Length)))))
+}))
+desc <- as.data.frame(desc, stringsAsFactors = FALSE)
+rownames(desc) <- NULL
+print(desc, row.names = FALSE)
+```
+
+The group summaries describe the unadjusted measurements. They are not, by themselves, evidence of differences after controlling for sepal length.
+
+## 1.4 Distribution and visual exploration
+
+```{r distributions, fig.height=5}
+par(mfrow = c(1, 2))
+boxplot(Sepal.Width ~ Species, data = dat,
+        main = "Sepal width by species",
+        xlab = "Species", ylab = "Sepal width (cm)",
+        col = "grey90")
+boxplot(Sepal.Length ~ Species, data = dat,
+        main = "Sepal length by species",
+        xlab = "Species", ylab = "Sepal length (cm)",
+        col = "grey90")
+par(mfrow = c(1, 1))
+```
+
+```{r counts}
+barplot(table(dat$Species), main = "Number of observations by species",
+        xlab = "Species", ylab = "Count", col = "grey80")
+```
+
+# 2. Exploratory Analysis and Model Assumptions
+
+## 2.1 Relationship between sepal width and sepal length
+
+```{r scatter, fig.height=6}
+cols <- c("steelblue", "darkorange", "darkgreen")
+plot(dat$Sepal.Length, dat$Sepal.Width,
+     col = cols[dat$Species], pch = 19,
+     xlab = "Sepal length (cm)", ylab = "Sepal width (cm)",
+     main = "Sepal width versus sepal length by species")
+for (i in seq_along(levels(dat$Species))) {
+  z <- dat[dat$Species == levels(dat$Species)[i], ]
+  abline(lm(Sepal.Width ~ Sepal.Length, data = z),
+         col = cols[i], lwd = 2)
+}
+legend("topright", legend = levels(dat$Species),
+       col = cols, pch = 19, lwd = 2, bty = "n")
+```
+
+```{r correlations}
+cor_by_species <- do.call(rbind, lapply(levels(dat$Species), function(s) {
+  z <- dat[dat$Species == s, ]
+  data.frame(Species = s,
+             Correlation = cor(z$Sepal.Length, z$Sepal.Width))
+}))
+print(cor_by_species, row.names = FALSE)
+```
+
+The scatterplot and fitted lines provide a visual assessment of linearity and show whether the relationships appear to have similar slopes. The formal slope-homogeneity test is conducted in Section 2.3.
+
+## 2.2 Fit the interaction and additive models
+
+The full model is:
+
+\[
+\text{Sepal.Width} \sim \text{Species} * \text{Sepal.Length}.
+\]
+
+The interaction allows the sepal-length slope to differ by species. The additive model assumes parallel regression slopes.
+
+```{r models}
+interaction_model <- lm(Sepal.Width ~ Species * Sepal.Length, data = dat)
+additive_model <- lm(Sepal.Width ~ Species + Sepal.Length, data = dat)
+
+summary(interaction_model)
+```
+
+## 2.3 Homogeneity of regression slopes
+
+**Hypotheses**
+
+- \(H_0\): The Species × Sepal.Length interaction coefficients are all zero; the regression slopes are equal across the three species.
+- \(H_A\): At least one species-specific regression slope differs.
+
+The nested-model comparison tests whether adding the two interaction terms significantly improves the model.
+
+```{r interaction-test}
+interaction_test <- anova(additive_model, interaction_model)
+print(interaction_test)
+
+interaction_p <- interaction_test$`Pr(>F)`[2]
+interaction_F <- interaction_test$F[2]
+interaction_df1 <- interaction_test$Df[2]
+interaction_df2 <- df.residual(interaction_model)
+
+cat(sprintf(
+  "\nInteraction test: F(%d, %d) = %.4f, p = %.6g\n",
+  interaction_df1, interaction_df2, interaction_F, interaction_p
+))
+```
+
+At the 0.05 significance level, a p-value below 0.05 leads to rejection of the equal-slopes null hypothesis. In that case, the parallel-slopes assumption is not supported, and the interaction model must be retained. The additive ANCOVA model must not be interpreted as if its common-slope assumption were satisfied.
+
+## 2.4 Diagnostic checks for the retained interaction model
+
+```{r diagnostic-plots, fig.height=7}
+par(mfrow = c(2, 2))
+plot(interaction_model)
+par(mfrow = c(1, 1))
+```
+
+The residual-versus-fitted plot is used to look for systematic curvature or changing spread. The normal Q-Q plot assesses whether residuals are approximately normal. These plots are diagnostic aids and should be considered alongside the numerical checks below.
+
+```{r assumption-tests}
+shapiro_result <- shapiro.test(residuals(interaction_model))
+levene_result <- car::leveneTest(
+  residuals(interaction_model) ~ dat$Species,
+  center = median
+)
+
+cat("Shapiro-Wilk test of residual normality:\n")
+print(shapiro_result)
+cat("\nLevene test of residual variance across species:\n")
+print(levene_result)
+```
+
+For the Shapiro-Wilk and Levene tests, the null hypothesis is that residuals are normally distributed and that residual variances are equal across species, respectively. A p-value greater than 0.05 means the test does not provide sufficient evidence against the corresponding assumption; it does not prove the assumption.
+
+The linearity assumption is assessed from the species-specific scatterplots and residual diagnostics. Independence is a design assumption and cannot be established from these measurements alone.
+
+# 3. ANCOVA Model Development
+
+## 3.1 Interaction model and ANOVA
+
+```{r interaction-anova}
+anova(interaction_model)
+car::Anova(interaction_model, type = 2)
+```
+
+The interaction model is the primary model if the interaction test in Section 2.3 is statistically significant. Its species effects are conditional on sepal length because the fitted slopes differ.
+
+```{r coefficients}
+coef_table <- as.data.frame(coef(summary(interaction_model)))
+coef_table$Term <- rownames(coef_table)
+rownames(coef_table) <- NULL
+coef_table <- coef_table[, c("Term", setdiff(names(coef_table), "Term"))]
+print(coef_table, row.names = FALSE)
+```
+
+## 3.2 Species-specific regression equations
+
+With Setosa as the reference species, the fitted coefficients can be combined to obtain the three regression equations.
+
+```{r species-equations}
+b <- coef(interaction_model)
+slope_setosa <- b["Sepal.Length"]
+slope_versicolor <- b["Sepal.Length"] + b["SpeciesVersicolor:Sepal.Length"]
+slope_virginica <- b["Sepal.Length"] + b["SpeciesVirginica:Sepal.Length"]
+
+intercept_setosa <- b["(Intercept)"]
+intercept_versicolor <- b["(Intercept)"] + b["SpeciesVersicolor"]
+intercept_virginica <- b["(Intercept)"] + b["SpeciesVirginica"]
+
+equations <- data.frame(
+  Species = c("Setosa", "Versicolor", "Virginica"),
+  Intercept = c(intercept_setosa, intercept_versicolor, intercept_virginica),
+  Slope = c(slope_setosa, slope_versicolor, slope_virginica)
+)
+print(equations, row.names = FALSE)
+```
+
+Each equation has the form \(\widehat{\text{Sepal.Width}} = a + b(\text{Sepal.Length})\). Since the slopes are species-specific, the adjusted difference between species depends on the sepal-length value at which the comparison is made.
+
+## 3.3 Interpretation of model terms
+
+The interaction test is the direct test of whether the regression slopes differ. The sepal-length coefficient for the reference species is its slope; the interaction coefficients are changes in slope relative to Setosa. The species coefficients describe differences in intercepts at Sepal.Length = 0, which is outside the observed range and is not a useful standalone biological comparison. Therefore, species comparisons are instead made at the observed overall mean sepal length in Section 4.
+
+If the interaction is significant, do not switch to the additive model for the final inference. The additive model is fitted above only as the nested comparison model required to test the interaction.
+
+# 4. Orthogonal Linear Contrasts
+
+## 4.1 Verify the specified contrasts
+
+The species order is Setosa, Versicolor, Virginica.
+
+\[
+C_1 = (1,-0.5,-0.5), \qquad
+C_2 = (0,1,-1).
+\]
+
+```{r contrast-validity}
+C1 <- c(1, -0.5, -0.5)
+C2 <- c(0, 1, -1)
+
+zero_sums <- c(C1 = sum(C1), C2 = sum(C2))
+orthogonality <- sum(C1 * C2)
+
+cat("Contrast sums (must equal zero):\n")
+print(zero_sums)
+cat("\nDot product C1 · C2 (must equal zero):\n")
+print(orthogonality)
+```
+
+Both contrasts satisfy the zero-sum condition. Their dot product is zero, so they are mathematically orthogonal.
+
+## 4.2 Define the covariate reference value
+
+Because the interaction test evaluates whether slopes differ, adjusted species comparisons are conditional on sepal length. To provide a single interpretable comparison point, the contrasts below are evaluated at the **overall sample mean Sepal.Length**.
+
+```{r reference-value}
+reference_length <- mean(dat$Sepal.Length)
+cat(sprintf("Overall mean Sepal.Length = %.6f cm\n", reference_length))
+```
+
+## 4.3 Estimate and test the two contrasts
+
+The estimated species means at the reference covariate value are obtained from the retained interaction model. The two planned contrasts are then applied to those estimated means.
+
+```{r emmeans-contrasts}
+emm_at_mean <- emmeans(
+  interaction_model,
+  specs = ~ Species,
+  at = list(Sepal.Length = reference_length)
+)
+cat("Estimated Sepal.Width means at the overall mean Sepal.Length:\n")
+print(emm_at_mean)
+
+planned_contrasts <- contrast(
+  emm_at_mean,
+  method = list(
+    "C1: Setosa vs average of Versicolor and Virginica" = C1,
+    "C2: Versicolor vs Virginica" = C2
+  ),
+  adjust = "none"
+)
+contrast_results <- as.data.frame(summary(planned_contrasts, infer = c(TRUE, TRUE)))
+print(contrast_results, row.names = FALSE)
+```
+
+The contrast estimate is the weighted sum of the model-estimated species means. Each test uses the residual variance and degrees of freedom from the interaction model. The p-values are unadjusted because these are the two prespecified orthogonal contrasts in the assessment.
+
+## 4.4 Interpret each contrast
+
+- **C1** compares Setosa with the average of Versicolor and Virginica at the overall mean sepal length. A positive estimate indicates a larger adjusted mean for Setosa.
+- **C2** compares Versicolor with Virginica at the same sepal-length value. A positive estimate indicates a larger adjusted mean for Versicolor.
+
+A p-value below 0.05 indicates evidence of a nonzero contrast at the selected covariate value. Because the interaction is retained, these conclusions are conditional on the stated reference value and should not be generalized as constant differences over all sepal lengths.
+
+# 5. Statistical Interpretation and Conclusion
+
+## 5.1 Research questions
+
+The analysis addresses the research questions as follows:
+
+1. **Does Sepal.Width differ among species after accounting for Sepal.Length?** The interaction test determines whether a common-slope ANCOVA interpretation is appropriate. When slopes differ, species differences must be interpreted conditionally, such as at the overall mean sepal length using the planned contrasts.
+2. **Does Sepal.Length explain variation in Sepal.Width?** The fitted interaction model estimates a species-specific sepal-length slope. The slope for each species and the model output should be interpreted together.
+3. **Is homogeneous regression slope supported?** Use the nested-model interaction test. A significant interaction means the parallel-slopes assumption is not supported.
+4. **Is Setosa different from the combined average of Versicolor and Virginica?** Use C1 at the stated reference sepal length.
+5. **Do Versicolor and Virginica differ?** Use C2 at the same reference sepal length.
+6. **What do the planned contrasts add?** The overall species test addresses whether there is any species effect in the model, while the two planned contrasts address the specific comparisons defined in advance. The contrasts identify which comparisons account for differences at the selected covariate value.
+
+## 5.2 Data-based conclusion (generated when knitted)
+
+```{r conclusion}
+c1_row <- contrast_results[grepl("^C1:", contrast_results$contrast), , drop = FALSE]
+c2_row <- contrast_results[grepl("^C2:", contrast_results$contrast), , drop = FALSE]
+
+cat(sprintf(
+  "The Species × Sepal.Length interaction test was F(%d, %d) = %.3f, p = %.4g. ",
+  interaction_df1, interaction_df2, interaction_F, interaction_p
+))
+if (interaction_p < alpha) {
+  cat("Because p < 0.05, reject the equal-slopes null hypothesis. The parallel-slopes assumption is not supported, so the interaction model is retained.\n")
+} else {
+  cat("Because p >= 0.05, the data do not provide sufficient evidence that the slopes differ. The parallel-slopes assumption is not rejected.\n")
+}
+
+cat(sprintf(
+  "At Sepal.Length = %.3f cm, C1 (Setosa minus the average of Versicolor and Virginica) was estimated as %.4f (p = %.4g).\n",
+  reference_length, c1_row$estimate, c1_row$p.value
+))
+cat(sprintf(
+  "At the same reference value, C2 (Versicolor minus Virginica) was estimated as %.4f (p = %.4g).\n",
+  c2_row$estimate, c2_row$p.value
+))
+```
+
+The results are conditional on the overall mean Sepal.Length because the interaction model allows the species-specific slopes to differ. A significant C1 indicates that Setosa differs from the average of the other two species at that sepal length. A nonsignificant C2 indicates insufficient evidence of a Versicolor–Virginica difference at that same value.
+
+The final conclusion is therefore based on the interaction test and the two planned comparisons together. Do not describe the contrast results as constant species differences across the full range of sepal length.
+
+## 5.3 Limitations
+
+- The analysis uses one prescribed dataset with 150 observations and three species.
+- A significant interaction makes species comparisons dependent on the chosen sepal-length value.
+- The normality and variance tests have limited power and do not prove that assumptions hold.
+- Independence depends on how the observations were collected and cannot be verified from the variables alone.
+- The planned contrasts compare the specified linear combinations; they do not describe every possible pairwise or nonlinear difference.
+
+# Reproducibility
+
+This report uses the built-in `iris` dataset and records all data preparation, model fitting, diagnostics, and contrasts in this source file. To reproduce the report:
+
+1. Install R and RStudio (or another R environment).
+2. Save this file as `SANTOS_FA6_ANCOVA.Rmd`.
+3. Open it in RStudio and select **Knit**, or run the command below from the directory containing the file.
+
+```{r reproducibility, eval=FALSE}
+rmarkdown::render("SANTOS_FA6_ANCOVA.Rmd", output_format = "html_document")
+```
+
+The setup chunk installs any missing required packages from CRAN. The analysis does not download external data and does not generate or simulate observations.
